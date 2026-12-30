@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createTestHarness } from "wrangler";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SCOPES } from "../src/core/client.js";
 
 const CLIENT_CALLBACK = "https://client.example.com/callback";
@@ -149,6 +152,46 @@ test("the home page shows the two addresses setup needs", async () => {
   assert.ok(html.includes(`${origin}/callback<`));
   assert.ok(html.includes(`${origin}/mcp<`));
 });
+
+// A real MCP client, which checks that the sign-in details belong to the address it was given.
+for (const path of ["/", "/mcp"]) {
+  test(`an MCP client can sign in and ask at ${path}`, async () => {
+    const address = new URL(path, origin);
+    const saved = {};
+    const authProvider = {
+      redirectUrl: CLIENT_CALLBACK,
+      clientMetadata: { client_name: "Test client", redirect_uris: [CLIENT_CALLBACK], token_endpoint_auth_method: "none" },
+      clientInformation: () => saved.client,
+      saveClientInformation: (client) => { saved.client = client; },
+      tokens: () => saved.tokens,
+      saveTokens: (tokens) => { saved.tokens = tokens; },
+      codeVerifier: () => saved.verifier,
+      saveCodeVerifier: (verifier) => { saved.verifier = verifier; },
+      redirectToAuthorization: (url) => { saved.authorizeUrl = url; },
+    };
+    const connectClient = async () => {
+      const client = new Client({ name: "test", version: "1" });
+      const transport = new StreamableHTTPClientTransport(address, { authProvider });
+      return { client, transport, error: await client.connect(transport).catch((e) => e) };
+    };
+
+    const { transport, error } = await connectClient();
+    assert.ok(error instanceof UnauthorizedError, String(error));
+    const page = await request(saved.authorizeUrl.pathname + saved.authorizeUrl.search);
+    const html = await page.text();
+    const approved = await approve({ state: hidden(html, "state"), csrf: hidden(html, "csrf_token"), cookie: cookies(page) });
+    const done = await callback({ google: new URL(approved.headers.get("location")), cookie: cookies(approved) });
+    const redirect = new URL(done.headers.get("location"));
+    await transport.finishAuth(redirect.searchParams.get("code"));
+
+    // An expired token has to be renewed at the same address.
+    saved.tokens = { ...saved.tokens, access_token: "expired" };
+    const second = await connectClient();
+    assert.equal(second.error, undefined);
+    assert.ok((await second.client.listTools()).tools.length > 0);
+    await second.client.close();
+  });
+}
 
 test("the callback exchanges Google's code and returns to the client", async () => {
   const signIn = await consent();

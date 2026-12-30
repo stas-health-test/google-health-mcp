@@ -16,6 +16,7 @@ import { registerTools } from "../core/tools.js";
 import { createUpdateNotice } from "../core/update.js";
 import { GoogleHandler } from "./google-handler.js";
 import { refreshGoogleToken } from "./google.js";
+import { serveRootAddress } from "./root-address.js";
 
 const VERSION = "1.5.3"; // x-release-please-version
 const REAUTH_HINT = "Reconnect the Google Health connector in Claude (https://claude.ai/customize/connectors → Google Health → Disconnect, then Connect)";
@@ -81,6 +82,6 @@ function getProvider(request) {
 
 export default {
   fetch(request, env, ctx) {
-    return getProvider(request).fetch(request, env, ctx);
+    return serveRootAddress(request, (req) => getProvider(req).fetch(req, env, ctx));
   },
 };
