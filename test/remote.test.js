@@ -24,11 +24,12 @@ async function fakeGoogle(url, init) {
   if (hostname === "oauth2.googleapis.com") {
     const form = new URLSearchParams(await request.text());
     google.tokenRequests.push(Object.fromEntries(form));
+    if (google.codeError) return json({ error: google.codeError }, 401);
     if (form.get("grant_type") === "refresh_token" && google.refresh.error) return json(google.refresh, 401);
     return json({ access_token: "fake-access", refresh_token: "fake-refresh", expires_in: 3600, scope: SCOPES.join(" "), ...google.token });
   }
   if (hostname === "openidconnect.googleapis.com") return json({ sub: "user-1", email: google.email });
-  if (hostname === "health.googleapis.com") return json({});
+  if (hostname === "health.googleapis.com") return google.healthError ? json({ error: google.healthError }, 400) : json({});
   if (hostname === "registry.npmjs.org") return json({ version: "99.0.0" });
   return json({ error: `unexpected request to ${hostname}` }, 500);
 }
@@ -39,8 +40,8 @@ before(async () => {
     workers: [{
       configPath: "wrangler.jsonc",
       secrets: {
-        GOOGLE_CLIENT_ID: "fake-client-id",
-        GOOGLE_CLIENT_SECRET: "fake-client-secret",
+        GOOGLE_CLIENT_ID: "fake-client-id ",
+        GOOGLE_CLIENT_SECRET: "fake-client-secret\n",
         COOKIE_ENCRYPTION_KEY: "fake-cookie-key",
         ALLOWED_EMAILS: "Me@example.com, partner@example.com",
       },
@@ -160,6 +161,8 @@ test("the callback exchanges Google's code and returns to the client", async () 
   assert.equal(back.origin + back.pathname, CLIENT_CALLBACK);
   assert.equal(back.searchParams.get("state"), "client-state");
   assert.equal(google.tokenRequests[0].code, "google-code");
+  assert.equal(google.tokenRequests[0].client_id, "fake-client-id");
+  assert.equal(google.tokenRequests[0].client_secret, "fake-client-secret");
 });
 
 // Stays before every other tool call: the first one uses up this week's notice.
@@ -230,6 +233,19 @@ test("an unknown client gets an explanation instead of a server error", async ()
   const res = await request(`/authorize?${new URLSearchParams({ response_type: "code", client_id: "gone", redirect_uri: CLIENT_CALLBACK })}`);
   assert.equal(res.status, 400);
   assert.match(await res.text(), /add it again/);
+});
+
+test("a sign-in that cannot read health data says what to fix", async () => {
+  google.healthError = { status: "FAILED_PRECONDITION", message: "failed", details: [{ reason: "ACCOUNT_NOT_LINKED" }] };
+  const notLinked = await callback(await consent());
+  assert.equal(notLinked.status, 400);
+  assert.match(await notLinked.text(), /not linked to Google Health/);
+
+  google.healthError = { status: "INTERNAL", message: "failed" };
+  assert.equal((await callback(await consent())).status, 302);
+
+  google.codeError = "invalid_client";
+  assert.match(await (await callback(await consent())).text(), /replace GOOGLE_CLIENT_ID/);
 });
 
 test("an approved client skips the consent page next time", async () => {

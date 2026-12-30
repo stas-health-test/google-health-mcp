@@ -93,6 +93,13 @@ test("health_readiness judges the night, not a later nap", async () => {
   assert.equal(r.verdict, "hard_ok");
 });
 
+test("health_workouts says when older workouts were left out", async () => {
+  const points = [{ exercise: { interval: { startTime: "2026-12-06T09:00:00Z" } } }];
+  const list = (truncated) => call({ listPoints: async () => Object.assign([...points], { truncated }) }, "health_workouts");
+  assert.match((await list(true)).note, /Only the latest/);
+  assert.equal((await list(false)).note, undefined);
+});
+
 test("health_raw_data keeps the latest records, newest last", async () => {
   // Google returns the newest point first.
   const points = [...tenDays].reverse().map((d) => ({ dailyRestingHeartRate: { date: day(d), beatsPerMinute: "52" } }));

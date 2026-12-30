@@ -7,10 +7,13 @@ const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 const GOOGLE_SCOPES = ["openid", "email", ...SCOPES];
 
+// Pasting into the Cloudflare form easily adds a space or a line break.
+const credentials = (env) => ({ client_id: env.GOOGLE_CLIENT_ID?.trim(), client_secret: env.GOOGLE_CLIENT_SECRET?.trim() });
+
 export function googleAuthorizeUrl(env, { redirectUri, state }) {
   const u = new URL(GOOGLE_AUTH_URL);
   u.search = new URLSearchParams({
-    client_id: env.GOOGLE_CLIENT_ID,
+    client_id: credentials(env).client_id,
     redirect_uri: redirectUri,
     response_type: "code",
     scope: GOOGLE_SCOPES.join(" "),
@@ -28,14 +31,20 @@ async function postToken(params) {
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),
   });
-  return { ok: res.ok, status: res.status, body: await res.json().catch(() => ({})) };
+  const body = await res.json().catch(() => ({}));
+  if (body.error === "invalid_client") {
+    throw new Error(
+      "Google does not accept this server's Client ID and secret (invalid_client). Get them from https://console.cloud.google.com/auth/clients (add a new secret if you no longer have the old one). " +
+        "In the Cloudflare dashboard, open this Worker, go to Settings → Variables and Secrets, replace GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, then try again.",
+    );
+  }
+  return { ok: res.ok, status: res.status, body };
 }
 
 export async function exchangeGoogleCode(env, { code, redirectUri }) {
   const r = await postToken({
     code,
-    client_id: env.GOOGLE_CLIENT_ID,
-    client_secret: env.GOOGLE_CLIENT_SECRET,
+    ...credentials(env),
     redirect_uri: redirectUri,
     grant_type: "authorization_code",
   });
@@ -45,8 +54,7 @@ export async function exchangeGoogleCode(env, { code, redirectUri }) {
 
 export async function refreshGoogleToken(env, refreshToken, reauthHint) {
   const r = await postToken({
-    client_id: env.GOOGLE_CLIENT_ID,
-    client_secret: env.GOOGLE_CLIENT_SECRET,
+    ...credentials(env),
     refresh_token: refreshToken,
     grant_type: "refresh_token",
   });

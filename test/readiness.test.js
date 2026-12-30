@@ -31,6 +31,12 @@ test("unknown without a baseline", () => {
   assert.equal(r.verdict, "unknown");
 });
 
+test("an unsynced morning is not blamed on missing history", () => {
+  const history = { hrvHistory: hist(58), rhrHistory: hist(52), sleepHistory: hist(460) };
+  assert.match(assessReadiness({ hrv: null, rhr: null, sleepMin: null, ...history }).advice, /Sync your device/);
+  assert.match(assessReadiness({ hrv: 60, rhr: 52, sleepMin: 470 }).advice, /at least 7 days/);
+});
+
 test("no go-ahead for hard training while a signal is missing", () => {
   const all = { hrv: 60, hrvHistory: hist(58), rhr: 52, rhrHistory: hist(52), sleepMin: 470, sleepHistory: hist(460) };
   for (const [missing, label] of [["hrv", /HRV/], ["rhr", /resting heart rate/i], ["sleepMin", /sleep/i]]) {

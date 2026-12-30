@@ -286,7 +286,13 @@ export function registerTools(server, { client, timeZone, connectionInfo = async
     "health_workouts",
     "Recorded workouts: type, duration, distance, average heart rate, calories, pace, time in heart-rate zones, cadence and whether there is a GPS route (see health_workout_route).",
     { defaultDays: 14 },
-    async (s, e) => ({ workouts: (await workoutData(s, e)).map((p) => formatWorkout(p.exercise)).sort(byDate) }),
+    async (s, e) => {
+      const points = await workoutData(s, e);
+      return {
+        workouts: points.map((p) => formatWorkout(p.exercise)).sort(byDate),
+        note: points.truncated ? "Only the latest workouts are listed. Ask for a shorter date range to get the older ones." : undefined,
+      };
+    },
   );
 
   rangeTool(
