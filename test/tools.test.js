@@ -3,14 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerTools } from "../src/core/tools.js";
 
-function loadTools(client) {
+function loadTools(client, timeZone = "Europe/Warsaw") {
   const tools = {};
-  registerTools({ registerTool: (name, _config, handler) => (tools[name] = handler), registerPrompt() {} }, { client, timeZone: "Europe/Warsaw" });
+  registerTools({ registerTool: (name, _config, handler) => (tools[name] = handler), registerPrompt() {} }, { client, timeZone });
   return tools;
 }
 
-async function call(client, name, args = {}) {
-  const res = await loadTools(client)[name](args);
+async function call(client, name, args = {}, timeZone) {
+  const res = await loadTools(client, timeZone)[name](args);
   assert.ok(!res.isError, res.content[0].text);
   return JSON.parse(res.content[0].text);
 }
@@ -80,6 +80,18 @@ test("health_sleep averages each metric over the nights that have it", async () 
   assert.deepEqual(await averages(full, { minutesAsleep: 420 }), { asleep_min: 390, efficiency_pct: 90, nights: 2 });
   assert.deepEqual(await averages({ minutesAsleep: 420 }), { asleep_min: 420, nights: 1 });
   assert.deepEqual(await averages(full, { minutesAsleep: 0, minutesInSleepPeriod: 400 }), { asleep_min: 180, efficiency_pct: 45, nights: 2 });
+});
+
+test("SpO2 is dated by the morning the person woke up", async () => {
+  const spo2 = (d, pct) => ({ dailyOxygenSaturation: { date: day(d), averagePercentage: pct } });
+  const spo2On10th = async (timeZone, sleep, ...points) => {
+    const client = { listPoints: async (type) => (type === "sleep" ? sleep : type === "daily-oxygen-saturation" ? points : []) };
+    return (await call(client, "health_spo2_and_breathing", { start_date: "2026-12-10", end_date: "2026-12-10" }, timeZone)).spo2;
+  };
+  // Waking at 07:00 in Tokyo is still the day before in UTC, which is the date Google gives.
+  const tokyo = ["09", "10"].map((d) => night(`2026-12-${d}T14:00:00Z`, `2026-12-${d}T22:00:00Z`, 420, { mainSleep: true }));
+  assert.deepEqual(await spo2On10th("Asia/Tokyo", tokyo, spo2(9, 95), spo2(10, 97)), [{ date: "2026-12-10", spo2_avg_pct: 95 }]);
+  assert.deepEqual(await spo2On10th("Europe/Warsaw", nightAndNap, spo2(9, 95), spo2(10, 97)), [{ date: "2026-12-10", spo2_avg_pct: 97 }]);
 });
 
 test("health_readiness judges the night, not a later nap", async () => {
