@@ -28,6 +28,8 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
+/** No question can be answered until the user fixes their Google account or project. */
+export class SetupError extends ApiError {}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -37,19 +39,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * @param {string} opts.reauthHint  Tells the user how to sign in again.
  */
 export function createClient({ getAccessToken, reauthHint }) {
-  function explain(status, body) {
+  function apiError(status, body) {
     const err = body?.error || {};
     const reason = err.details?.find((d) => d.reason)?.reason || err.status || "";
     if (reason === "ACCOUNT_NOT_LINKED" || /not linked/i.test(err.message || "")) {
-      return "This Google account is not linked to Google Health. Open the Fitbit / Google Health app on your phone and sign in with the same Google account.";
+      return new SetupError("This Google account is not linked to Google Health. Open the Fitbit / Google Health app on your phone and sign in with the same Google account.", status);
     }
     if (reason === "SERVICE_DISABLED") {
-      return "The Google Health API is not enabled in your Google Cloud project. Open https://console.cloud.google.com/apis/library/health.googleapis.com, pick the project your Client ID belongs to, click Enable, wait a few minutes and ask again.";
+      return new SetupError("The Google Health API is not enabled in your Google Cloud project. Open https://console.cloud.google.com/apis/library/health.googleapis.com, pick the project your Client ID belongs to, click Enable, wait a few minutes and try again.", status);
+    }
+    // Google's wording for an old Fitbit login (see developers.google.com/health/troubleshooting).
+    if (/UberMint/.test(err.message || "")) {
+      return new SetupError("Your phone app still uses an old Fitbit account. Sign out of the Fitbit / Google Health app, sign in again with \"Continue with Google\" and try again.", status);
     }
     if (reason === "MISSING_OAUTH_SCOPE" || reason === "ACCESS_TOKEN_SCOPE_INSUFFICIENT" || status === 403) {
-      return `Missing permission (${reason || status}). ${reauthHint} and tick every permission on the Google consent screen.`;
+      return new ApiError(`Missing permission (${reason || status}). ${reauthHint} and tick every permission on the Google consent screen.`, status);
     }
-    return `Google Health API ${status}${reason ? ` ${reason}` : ""}: ${err.message || "unknown error"}`;
+    return new ApiError(`Google Health API ${status}${reason ? ` ${reason}` : ""}: ${err.message || "unknown error"}`, status);
   }
 
   async function request(path, { method = "GET", query, body, text = false, version = "v4" } = {}) {
@@ -85,7 +91,7 @@ export function createClient({ getAccessToken, reauthHint }) {
         continue;
       }
       if (res.status === 401) throw new AuthError(`Google rejected the access token. ${reauthHint}.`);
-      throw new ApiError(explain(res.status, payload), res.status);
+      throw apiError(res.status, payload);
     }
   }
 

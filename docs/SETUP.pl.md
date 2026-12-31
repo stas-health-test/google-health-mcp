@@ -34,7 +34,7 @@ Działa w Claude na iOS, Androidzie, w przeglądarce i na komputerze. Potrzebuje
    - **Klient dla agenta AI** (*Use this client for an AI-powered agent*): zaznacz, Google wymaga tego dla serwerów MCP
    - **Zasady dotyczące danych użytkowników** (*Google API services user data policy*): przeczytaj i zaznacz zgodę
 
-   Zachowaj **Client ID** i **Client secret** (albo pobierz plik JSON).
+   Zapisz teraz **Client ID** i **Client secret** (albo pobierz plik JSON): Google pokazuje secret tylko raz.
 
 **2. Włącz Google Health API.** Otwórz [stronę API](https://console.cloud.google.com/apis/library/health.googleapis.com), sprawdź u góry, czy wybrany jest projekt z kroku 1 (`personal-mode-app`), i kliknij **Włącz**.
 
@@ -45,8 +45,8 @@ Działa w Claude na iOS, Androidzie, w przeglądarce i na komputerze. Potrzebuje
    > **Nie ma Twojego konta GitHub na liście?** Wybierz *New GitHub connection* i zatwierdź na GitHubie. Jeśli trafisz na stronę *Select a repository*, zostaw ją, wróć tutaj i kliknij przycisk jeszcze raz.
 
 **4. Otwórz adres nowego serwera** (`https://….workers.dev`). Zobaczysz tam dwa adresy do skopiowania:
-   - URI przekierowania: dodaj go w [kliencie Google](https://console.cloud.google.com/auth/clients),
-   - adres connectora: w Claude wejdź w **Settings → Connectors → Add custom connector** i wklej go.
+   - URI przekierowania: dodaj go w [kliencie Google](https://console.cloud.google.com/auth/clients) i kliknij **Zapisz**,
+   - adres connectora: w Claude w przeglądarce lub na komputerze otwórz [Connectors](https://claude.ai/customize/connectors), wybierz **Add → Add custom connector** i wklej go. Potem działa też w aplikacji na telefonie. Darmowy plan Claude pozwala na jeden własny connector.
 
 **5. Kliknij Connect**, zaloguj się przez Google i zaznacz **wszystkie** zgody.
 
@@ -80,8 +80,10 @@ Twoja kopia nie aktualizuje się sama. Gdy wyjdzie nowa wersja, Claude Ci o tym 
 | Objaw | Co zrobić |
 |---|---|
 | `redirect_uri_mismatch` | Adres przekierowania w Google musi się zgadzać co do znaku. Nowy może zacząć działać po ponad 5 minutach. |
+| `invalid_client` | Client ID lub secret w Cloudflare jest błędny. Weź je z [klienta Google](https://console.cloud.google.com/auth/clients) (jeśli nie masz już secretu, dodaj nowy) i podmień w Workerze w *Settings → Variables and Secrets*. |
 | „The Google Health API is not enabled” | Zrób krok 2 z właściwym projektem. |
 | „not linked to Google Health” | Użyj konta Google, którym logujesz się w aplikacji Fitbit / Google Health na telefonie. Jeśli klucz powstał na innym koncie, powtórz krok 1 na właściwym. |
+| „old Fitbit account” | Wyloguj się z aplikacji Fitbit / Google Health na telefonie i zaloguj ponownie przez *Continue with Google*. |
 | „Missing permission” | Rozłącz connector w Claude, połącz ponownie i zaznacz wszystkie zgody. |
 | „access expired or was revoked” | Połącz connector ponownie (lokalnie: uruchom `setup` jeszcze raz). |
 | `client_user_mismatch` | Aplikacja osobista działa tylko dla konta, które ją utworzyło. Połącz ponownie i wybierz to konto. |

@@ -33,7 +33,7 @@ Works in Claude on iOS, Android, web and desktop. You need a Google account that
    - **Use this client for an AI-powered agent:** tick it, Google asks for this for MCP servers
    - **Google API services user data policy:** read it and tick to agree
 
-   Keep the **Client ID** and **Client secret** (or download the JSON).
+   Save the **Client ID** and **Client secret** now (or download the JSON): Google shows the secret only once.
 
 **2. Turn on the Google Health API.** Open the [API page](https://console.cloud.google.com/apis/library/health.googleapis.com), check that the project from step 1 (`personal-mode-app`) is selected at the top, and click **Enable**.
 
@@ -44,8 +44,8 @@ Works in Claude on iOS, Android, web and desktop. You need a Google account that
    > **No GitHub account in the list?** Choose *New GitHub connection* and approve it on GitHub. If you land on a *Select a repository* page, leave it, come back here and click the button again.
 
 **4. Open your new server's address** (`https://….workers.dev`). It shows two addresses to copy:
-   - the redirect URI: add it to your [Google client](https://console.cloud.google.com/auth/clients),
-   - the connector URL: in Claude, go to **Settings → Connectors → Add custom connector** and paste it.
+   - the redirect URI: add it to your [Google client](https://console.cloud.google.com/auth/clients) and click **Save**,
+   - the connector URL: in Claude on the web or desktop, open [Connectors](https://claude.ai/customize/connectors), choose **Add → Add custom connector** and paste it. It then works in the phone app too. Claude's free plan allows one custom connector.
 
 **5. Click Connect**, sign in with Google and tick **every** permission.
 
@@ -118,8 +118,10 @@ To see your version, ask Claude to check your Google Health connection. If your 
 | Problem | Fix |
 |---|---|
 | `redirect_uri_mismatch` | The redirect URI in your Google client must match exactly. A new one can take 5+ minutes to work. |
+| `invalid_client` | The Client ID or secret in Cloudflare is wrong. Get them from your [Google client](https://console.cloud.google.com/auth/clients) (add a new secret if you no longer have the old one) and replace them in your Worker under *Settings → Variables and Secrets*. |
 | "The Google Health API is not enabled" | Do step 2, with the right project selected. |
 | "not linked to Google Health" | Use the Google account your Fitbit / Google Health phone app is signed in to. If you made the key with a different account, repeat step 1 with the right one. |
+| "old Fitbit account" | Sign out of the Fitbit / Google Health phone app and sign in again with *Continue with Google*. |
 | "Missing permission" | Disconnect the connector in Claude, connect again and tick every box. |
 | "access expired or was revoked" | Reconnect the connector (local: run `setup` again). If it happens every 7 days, your Google app is still in *Testing*: publish it. |
 | `client_user_mismatch` | A personal Google app only works for the account that created it. Connect again and pick that account. |

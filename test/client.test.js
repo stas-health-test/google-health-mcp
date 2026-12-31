@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, AuthError, createClient } from "../src/core/client.js";
+import { ApiError, AuthError, createClient, SetupError } from "../src/core/client.js";
 
 /** Client whose API serves the given pages in order; page tokens are page indexes. */
 function pagedClient(t, pages) {
@@ -108,6 +108,13 @@ test("a disabled Google Health API is not reported as a missing permission", asy
   t.mock.method(globalThis, "fetch", async () => Response.json({ error }, { status: 403 }));
   const client = createClient({ getAccessToken: async () => "test-token", reauthHint: "Sign in again" });
   await assert.rejects(client.getIdentity(), /not enabled in your Google Cloud project/);
+});
+
+test("an old Fitbit login is not reported as a missing permission", async (t) => {
+  const error = { status: "PERMISSION_DENIED", message: "Could not mint UberMint from GaiaMint." };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ error }, { status: 403 }));
+  const client = createClient({ getAccessToken: async () => "test-token", reauthHint: "Sign in again" });
+  await assert.rejects(client.getIdentity(), (err) => err instanceof SetupError && /Continue with Google/.test(err.message));
 });
 
 test("does not refresh a second time after another 401", async (t) => {

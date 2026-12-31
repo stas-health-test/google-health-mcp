@@ -138,13 +138,23 @@ export function registerTools(server, { client, timeZone, connectionInfo = async
   const rhrData = (s, e) =>
     records("daily-resting-heart-rate", s, e, (v) => ({ date: civilDate(v), resting_hr_bpm: num(v.beatsPerMinute) }));
 
-  const spo2Data = (s, e) =>
-    records("daily-oxygen-saturation", s, e, (v) => ({
-      date: civilDate(v),
-      spo2_avg_pct: round(num(v.averagePercentage), 1),
-      spo2_low_pct: round(num(v.lowerBoundPercentage), 1),
-      spo2_high_pct: round(num(v.upperBoundPercentage), 1),
-    }));
+  // Google dates SpO2 by the UTC day its sleep ended, so a morning in Tokyo falls on the day before.
+  // Look the sleep up to get the day the person woke up; Google uses the longest one.
+  const spo2Data = async (s, e) => {
+    const [from, to] = [addDays(s, -1), addDays(e, 1)];
+    const [nights, days] = await Promise.all([
+      records("sleep", from, to, (v) => ({ utcDate: v.interval.endTime.slice(0, 10), ...formatSleep(v) }), { pageSize: 25 }),
+      records("daily-oxygen-saturation", from, to, (v) => ({
+        date: civilDate(v),
+        spo2_avg_pct: round(num(v.averagePercentage), 1),
+        spo2_low_pct: round(num(v.lowerBoundPercentage), 1),
+        spo2_high_pct: round(num(v.upperBoundPercentage), 1),
+      })),
+    ]);
+    const longestLast = nights.sort((a, b) => (a.asleep_min || 0) - (b.asleep_min || 0));
+    const wokeUp = Object.fromEntries(longestLast.map((n) => [n.utcDate, n.night_ending]));
+    return days.map((d) => ({ ...d, date: wokeUp[d.date] ?? d.date })).filter((d) => d.date >= s && d.date <= e);
+  };
 
   const breathingData = (s, e) =>
     records("daily-respiratory-rate", s, e, (v) => ({ date: civilDate(v), breaths_per_min: round(num(v.breathsPerMinute), 1) }));
@@ -286,7 +296,13 @@ export function registerTools(server, { client, timeZone, connectionInfo = async
     "health_workouts",
     "Recorded workouts: type, duration, distance, average heart rate, calories, pace, time in heart-rate zones, cadence and whether there is a GPS route (see health_workout_route).",
     { defaultDays: 14 },
-    async (s, e) => ({ workouts: (await workoutData(s, e)).map((p) => formatWorkout(p.exercise)).sort(byDate) }),
+    async (s, e) => {
+      const points = await workoutData(s, e);
+      return {
+        workouts: points.map((p) => formatWorkout(p.exercise)).sort(byDate),
+        note: points.truncated ? "Only the latest workouts are listed. Ask for a shorter date range to get the older ones." : undefined,
+      };
+    },
   );
 
   rangeTool(
