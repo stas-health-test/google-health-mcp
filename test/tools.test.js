@@ -3,14 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { registerTools } from "../src/core/tools.js";
 
-function loadTools(client) {
+function loadTools(client, timeZone = "Europe/Warsaw") {
   const tools = {};
-  registerTools({ registerTool: (name, _config, handler) => (tools[name] = handler), registerPrompt() {} }, { client, timeZone: "Europe/Warsaw" });
+  registerTools({ registerTool: (name, _config, handler) => (tools[name] = handler), registerPrompt() {} }, { client, timeZone });
   return tools;
 }
 
-async function call(client, name, args = {}) {
-  const res = await loadTools(client)[name](args);
+async function call(client, name, args = {}, timeZone) {
+  const res = await loadTools(client, timeZone)[name](args);
   assert.ok(!res.isError, res.content[0].text);
   return JSON.parse(res.content[0].text);
 }
@@ -82,6 +82,18 @@ test("health_sleep averages each metric over the nights that have it", async () 
   assert.deepEqual(await averages(full, { minutesAsleep: 0, minutesInSleepPeriod: 400 }), { asleep_min: 180, efficiency_pct: 45, nights: 2 });
 });
 
+test("SpO2 is dated by the morning the person woke up", async () => {
+  const spo2 = (d, pct) => ({ dailyOxygenSaturation: { date: day(d), averagePercentage: pct } });
+  const spo2On10th = async (timeZone, sleep, ...points) => {
+    const client = { listPoints: async (type) => (type === "sleep" ? sleep : type === "daily-oxygen-saturation" ? points : []) };
+    return (await call(client, "health_spo2_and_breathing", { start_date: "2026-12-10", end_date: "2026-12-10" }, timeZone)).spo2;
+  };
+  // Waking at 07:00 in Tokyo is still the day before in UTC, which is the date Google gives.
+  const tokyo = ["09", "10"].map((d) => night(`2026-12-${d}T14:00:00Z`, `2026-12-${d}T22:00:00Z`, 420, { mainSleep: true }));
+  assert.deepEqual(await spo2On10th("Asia/Tokyo", tokyo, spo2(9, 95), spo2(10, 97)), [{ date: "2026-12-10", spo2_avg_pct: 95 }]);
+  assert.deepEqual(await spo2On10th("Europe/Warsaw", nightAndNap, spo2(9, 95), spo2(10, 97)), [{ date: "2026-12-10", spo2_avg_pct: 97 }]);
+});
+
 test("health_readiness judges the night, not a later nap", async () => {
   const data = {
     sleep: nightAndNap,
@@ -91,6 +103,13 @@ test("health_readiness judges the night, not a later nap", async () => {
   const r = await call({ listPoints: async (type) => data[type] }, "health_readiness", { date: "2026-12-10" });
   assert.equal(r.signals.sleep.asleep_min, 460);
   assert.equal(r.verdict, "hard_ok");
+});
+
+test("health_workouts says when older workouts were left out", async () => {
+  const points = [{ exercise: { interval: { startTime: "2026-12-06T09:00:00Z" } } }];
+  const list = (truncated) => call({ listPoints: async () => Object.assign([...points], { truncated }) }, "health_workouts");
+  assert.match((await list(true)).note, /Only the latest/);
+  assert.equal((await list(false)).note, undefined);
 });
 
 test("health_raw_data keeps the latest records, newest last", async () => {

@@ -18,7 +18,7 @@ import { registerTools } from "../core/tools.js";
 import { createUpdateNotice } from "../core/update.js";
 import { getAccessToken, resetTokenCache, REAUTH_HINT } from "./auth.js";
 import { loadSecrets, saveSecrets } from "./keychain.js";
-import { signIn } from "./oauth.js";
+import { openInBrowser, signIn } from "./oauth.js";
 import { TIME_ZONE, UPDATE_QUIET_PATH } from "./config.js";
 
 const envCreds =
@@ -32,6 +32,7 @@ const reauthHint = envCreds
   : REAUTH_HINT;
 
 let pending = false; // a sign-in is open, so repeated calls do not open several tabs
+let signInUrl; // of the open sign-in, for someone who closed the tab
 let lastError = null; // why the previous attempt failed
 
 /** Opens the Google sign-in page and returns what to tell the user. */
@@ -40,13 +41,19 @@ function startSignIn() {
   if (!pending) {
     pending = true;
     lastError = null;
-    signIn(envCreds, { doneMessage: "You can close this tab and go back to Claude." })
+    signIn(envCreds, {
+      doneMessage: "You can close this tab and go back to Claude.",
+      open: (url) => {
+        signInUrl = url;
+        openInBrowser(url);
+      },
+    })
       .then((tokens) => saveSecrets({ ...envCreds, ...tokens, connectedAt: new Date().toISOString() }))
       .then(resetTokenCache)
       .catch((e) => (lastError = e.message))
       .finally(() => (pending = false));
   }
-  return `${failed}A Google sign-in page is open in your browser. Sign in with the account you use for Fitbit, tick every permission, then ask again.`;
+  return `${failed}A Google sign-in page is open in your browser. Sign in with the account you use for Fitbit, tick every permission, then ask again. If the page is closed, open it with this link: ${signInUrl}`;
 }
 
 // With extension credentials, a missing or expired connection starts the browser sign-in.

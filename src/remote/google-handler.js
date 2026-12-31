@@ -3,12 +3,15 @@
 import { Hono } from "hono";
 import { consentPage, escapeHtml, isApproved, page, readConsentForm, rememberApproval, saveState, sha256, SignInError, takeState } from "./consent.js";
 import { googleAuthorizeUrl, exchangeGoogleCode, googleUserInfo } from "./google.js";
-import { SCOPES } from "../core/client.js";
+import { createClient, SCOPES, SetupError } from "../core/client.js";
 
 const app = new Hono();
 
 const callbackUrl = (c) => new URL("/callback", c.req.url).href;
 const errorPage = (title, body, status = 400) => page(title, body, { status });
+
+const REPO = "https://github.com/stasnowaczyk/google-health-mcp";
+const HELP = `<p>Something not working? Try the <a href="${REPO}#troubleshooting">common fixes</a> or <a href="${REPO}/issues/new?template=bug_report.yml">tell us what happened</a>.</p>`;
 
 // Key for signing the approval cookie. COOKIE_ENCRYPTION_KEY is optional:
 // without it a key is derived from the Google client secret.
@@ -20,7 +23,7 @@ function missingConfig(env) {
   if (!missing.length) return null;
   return errorPage(
     "Setup incomplete",
-    `<p>Missing: <code>${missing.join(", ")}</code>.</p><p>In the Cloudflare dashboard open this Worker, then <b>Settings → Variables and Secrets</b>, add what is missing and reload this page.</p>`,
+    `<p>Missing: <code>${missing.join(", ")}</code>.</p><p>In the Cloudflare dashboard open this Worker, then <b>Settings → Variables and Secrets</b>, add what is missing and reload this page.</p>${HELP}`,
     500,
   );
 }
@@ -47,9 +50,9 @@ app.get("/", (c) => {
     page(
       "Google Health MCP",
       `<p>Your server is running. Two steps left:</p><ol>` +
-        `<li>Open your <a href="https://console.cloud.google.com/auth/clients">Google OAuth client</a> and add this under <b>Authorized redirect URIs</b>:${url("/callback")}</li>` +
-        `<li>In Claude, open <b>Settings → Connectors → Add custom connector</b> and paste this URL:${url("/mcp")}</li></ol>` +
-        `<p>A new redirect URI can take a few minutes to work. <a href="https://github.com/stasnowaczyk/google-health-mcp#troubleshooting">Troubleshooting</a></p>`,
+        `<li>Open your <a href="https://console.cloud.google.com/auth/clients">Google OAuth client</a>, add this under <b>Authorized redirect URIs</b> and click <b>Save</b>:${url("/callback")}</li>` +
+        `<li>In Claude, open <a href="https://claude.ai/customize/connectors">Connectors</a>, choose <b>Add → Add custom connector</b> and paste this URL:${url("/mcp")}</li></ol>` +
+        `<p>A new redirect URI can take a few minutes to work.</p>${HELP}`,
     )
   );
 });
@@ -101,6 +104,11 @@ app.get("/callback", async (c) => {
   if (missingScopes.length === SCOPES.length) {
     return errorPage("No permissions granted", "<p>Google did not get permission to share any health data. Go back to Claude, connect again and tick every box on the Google screen.</p>");
   }
+
+  // Sign-in can succeed while the health data stays out of reach. Say so now, not at the first question.
+  const { getIdentity } = createClient({ getAccessToken: async () => tokens.access_token, reauthHint: "Connect again" });
+  const problem = await getIdentity().then(() => null, (e) => (e instanceof SetupError ? e.message : null));
+  if (problem) return errorPage("One more step", `<p>${escapeHtml(problem)}</p><p>Then go back to Claude and connect again.</p>`);
 
   const { redirectTo } = await c.env.OAUTH_PROVIDER.completeAuthorization({
     request: oauthRequest,

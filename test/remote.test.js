@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createTestHarness } from "wrangler";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SCOPES } from "../src/core/client.js";
 
 const CLIENT_CALLBACK = "https://client.example.com/callback";
@@ -24,11 +27,12 @@ async function fakeGoogle(url, init) {
   if (hostname === "oauth2.googleapis.com") {
     const form = new URLSearchParams(await request.text());
     google.tokenRequests.push(Object.fromEntries(form));
+    if (google.codeError) return json({ error: google.codeError }, 401);
     if (form.get("grant_type") === "refresh_token" && google.refresh.error) return json(google.refresh, 401);
     return json({ access_token: "fake-access", refresh_token: "fake-refresh", expires_in: 3600, scope: SCOPES.join(" "), ...google.token });
   }
   if (hostname === "openidconnect.googleapis.com") return json({ sub: "user-1", email: google.email });
-  if (hostname === "health.googleapis.com") return json({});
+  if (hostname === "health.googleapis.com") return google.healthError ? json({ error: google.healthError }, 400) : json({});
   if (hostname === "registry.npmjs.org") return json({ version: "99.0.0" });
   return json({ error: `unexpected request to ${hostname}` }, 500);
 }
@@ -39,8 +43,8 @@ before(async () => {
     workers: [{
       configPath: "wrangler.jsonc",
       secrets: {
-        GOOGLE_CLIENT_ID: "fake-client-id",
-        GOOGLE_CLIENT_SECRET: "fake-client-secret",
+        GOOGLE_CLIENT_ID: "fake-client-id ",
+        GOOGLE_CLIENT_SECRET: "fake-client-secret\n",
         COOKIE_ENCRYPTION_KEY: "fake-cookie-key",
         ALLOWED_EMAILS: "Me@example.com, partner@example.com",
       },
@@ -149,6 +153,46 @@ test("the home page shows the two addresses setup needs", async () => {
   assert.ok(html.includes(`${origin}/mcp<`));
 });
 
+// A real MCP client, which checks that the sign-in details belong to the address it was given.
+for (const path of ["/", "/mcp"]) {
+  test(`an MCP client can sign in and ask at ${path}`, async () => {
+    const address = new URL(path, origin);
+    const saved = {};
+    const authProvider = {
+      redirectUrl: CLIENT_CALLBACK,
+      clientMetadata: { client_name: "Test client", redirect_uris: [CLIENT_CALLBACK], token_endpoint_auth_method: "none" },
+      clientInformation: () => saved.client,
+      saveClientInformation: (client) => { saved.client = client; },
+      tokens: () => saved.tokens,
+      saveTokens: (tokens) => { saved.tokens = tokens; },
+      codeVerifier: () => saved.verifier,
+      saveCodeVerifier: (verifier) => { saved.verifier = verifier; },
+      redirectToAuthorization: (url) => { saved.authorizeUrl = url; },
+    };
+    const connectClient = async () => {
+      const client = new Client({ name: "test", version: "1" });
+      const transport = new StreamableHTTPClientTransport(address, { authProvider });
+      return { client, transport, error: await client.connect(transport).catch((e) => e) };
+    };
+
+    const { transport, error } = await connectClient();
+    assert.ok(error instanceof UnauthorizedError, String(error));
+    const page = await request(saved.authorizeUrl.pathname + saved.authorizeUrl.search);
+    const html = await page.text();
+    const approved = await approve({ state: hidden(html, "state"), csrf: hidden(html, "csrf_token"), cookie: cookies(page) });
+    const done = await callback({ google: new URL(approved.headers.get("location")), cookie: cookies(approved) });
+    const redirect = new URL(done.headers.get("location"));
+    await transport.finishAuth(redirect.searchParams.get("code"));
+
+    // An expired token has to be renewed at the same address.
+    saved.tokens = { ...saved.tokens, access_token: "expired" };
+    const second = await connectClient();
+    assert.equal(second.error, undefined);
+    assert.ok((await second.client.listTools()).tools.length > 0);
+    await second.client.close();
+  });
+}
+
 test("the callback exchanges Google's code and returns to the client", async () => {
   const signIn = await consent();
   assert.equal(signIn.google.origin, "https://accounts.google.com");
@@ -160,6 +204,8 @@ test("the callback exchanges Google's code and returns to the client", async () 
   assert.equal(back.origin + back.pathname, CLIENT_CALLBACK);
   assert.equal(back.searchParams.get("state"), "client-state");
   assert.equal(google.tokenRequests[0].code, "google-code");
+  assert.equal(google.tokenRequests[0].client_id, "fake-client-id");
+  assert.equal(google.tokenRequests[0].client_secret, "fake-client-secret");
 });
 
 // Stays before every other tool call: the first one uses up this week's notice.
@@ -230,6 +276,19 @@ test("an unknown client gets an explanation instead of a server error", async ()
   const res = await request(`/authorize?${new URLSearchParams({ response_type: "code", client_id: "gone", redirect_uri: CLIENT_CALLBACK })}`);
   assert.equal(res.status, 400);
   assert.match(await res.text(), /add it again/);
+});
+
+test("a sign-in that cannot read health data says what to fix", async () => {
+  google.healthError = { status: "FAILED_PRECONDITION", message: "failed", details: [{ reason: "ACCOUNT_NOT_LINKED" }] };
+  const notLinked = await callback(await consent());
+  assert.equal(notLinked.status, 400);
+  assert.match(await notLinked.text(), /not linked to Google Health/);
+
+  google.healthError = { status: "INTERNAL", message: "failed" };
+  assert.equal((await callback(await consent())).status, 302);
+
+  google.codeError = "invalid_client";
+  assert.match(await (await callback(await consent())).text(), /replace GOOGLE_CLIENT_ID/);
 });
 
 test("an approved client skips the consent page next time", async () => {

@@ -59,24 +59,25 @@ export function assessReadiness({ hrv, hrvHistory = [], rhr, rhrHistory = [], sl
     reasons.push(`You slept ${hm(sleepMin)}${lessH > 0 ? `, about ${lessH} h less than usual` : usual !== null ? ` (usual ${hm(usual)})` : ""}.`);
   }
 
-  const missing = [
-    !signals.hrv && "HRV",
-    !signals.resting_hr && "resting heart rate",
-    !signals.sleep && "last night's sleep",
-  ].filter(Boolean);
-  if (missing.length) reasons.push(`Not enough data for: ${missing.join(", ")}.`);
+  const today = { HRV: hrv, "resting heart rate": rhr, "last night's sleep": sleepMin };
+  const noData = Object.keys(today).filter((name) => typeof today[name] !== "number");
+  const noBaseline = [!signals.hrv && "HRV", !signals.resting_hr && "resting heart rate"].filter((name) => name && !noData.includes(name));
+  if (noBaseline.length) reasons.push(`Less than ${MIN_BASELINE_DAYS} days of history for: ${noBaseline.join(", ")}.`);
+  if (noData.length) reasons.push(`No data for this day yet: ${noData.join(", ")}.`);
   let verdict;
   if (!signals.hrv && !signals.resting_hr) verdict = "unknown";
   else if (flags >= 2) verdict = "rest";
   else if (flags === 1) verdict = "easy";
-  else if (missing.length) verdict = "unknown"; // one good signal is not a go-ahead
+  else if (noData.length || noBaseline.length) verdict = "unknown"; // one good signal is not a go-ahead
   else verdict = "hard_ok";
 
   const advice = {
     hard_ok: "Recovered: a hard or long session is fine today.",
     easy: "Partly recovered: keep it easy or moderate today (zone 2, technique, mobility).",
     rest: "Under-recovered: rest or very light movement today, and prioritise sleep tonight.",
-    unknown: "Not enough data for a call today. It needs last night's sleep, HRV and resting heart rate, plus at least a week of history.",
+    unknown: noData.length
+      ? "No call yet: some of last night's data is missing. Sync your device in the Fitbit / Google Health app, then ask again."
+      : `No call yet: it needs at least ${MIN_BASELINE_DAYS} days of HRV and resting heart rate history.`,
   }[verdict];
 
   return { verdict, advice, reasons, signals };
